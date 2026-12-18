@@ -21,10 +21,10 @@ Hover a block for a quick caption, click it for the full detail panel, and orbit
 
 - **Live Ethereum feed** — reads the latest 12 blocks from public JSON-RPC endpoints (`ethereum-rpc.publicnode.com`, with `cloudflare-eth.com` as automatic failover). Each request has a timeout, and the last working endpoint is reused first.
 - **Local forged chain** — a real hash chain mined in your browser with the Web Crypto API. Nothing is faked: the HUD shows the nonce, attempts, duration, hash rate, preimage and resulting digest for every block.
-- **Graceful `SIMULATED` fallback** — the scene is seeded instantly with a coherent synthetic chain so it is never empty, and if every RPC endpoint is unreachable (offline, CORS, rate limited) the feed keeps producing plausible blocks on a timer while retrying live endpoints in the background. The mode badge always tells you which source you are looking at.
-- **Polished 3D presentation** — three.js with bloom post-processing, a mempool particle field, hover picking, orbit controls and a camera that drifts when idle.
+- **Graceful `SIMULATED` fallback** — the scene is seeded instantly with a coherent synthetic chain so it is never empty, and if every RPC endpoint is unreachable (offline, CORS, rate limited) the feed keeps producing plausible blocks on a timer while retrying live endpoints in the background. The status readout next to the title always tells you which source you are looking at.
+- **Polished 3D presentation** — three.js with bloom post-processing, a mempool particle field, hover picking, orbit controls and a camera that drifts when idle. Live blocks are cyan hexagonal prisms, simulated blocks are a quieter steel-teal, and forged blocks are amber octagonal prisms on the inner helix, so kind reads by shape as well as colour.
 - **Responsive HUD** — live stats (latest block, transactions, gas usage, forge target, hashes/sec), a forge console with progress meter, tooltips and a block detail panel.
-- **Power-friendly** — rendering and polling pause while the tab is hidden, and device pixel ratio is capped at 2.
+- **Power-friendly and motion-aware** — rendering and polling pause while the tab is hidden, device pixel ratio is capped at 2, and `prefers-reduced-motion` stops camera drift, prism spin, particles, arrival glow and chain pulses while blocks keep arriving and mining keeps reporting progress.
 
 ## How the forged chain works
 
@@ -55,7 +55,7 @@ The app is a static Vite + TypeScript site with no backend and no framework. Mod
 | `src/scene.ts` | `ChainScene` — all WebGL/three.js: block helices, particles, bloom, OrbitControls, raycast hover/select, resize and visibility pausing. |
 | `src/ui.ts` | `Hud` — DOM overlay: mode badge, stats strip, forge console, tooltip and detail panel. All dynamic text is written with `textContent`. |
 | `src/main.ts` | Bootstrap — wires feed, forge, scene and HUD together and maps block data to detail views. |
-| `src/style.css` | HUD layout, typography, glass panels and responsive rules. |
+| `src/style.css` | HUD tokens, layout, typography, instrument panels, states and responsive / reduced-motion rules. |
 | `index.html` | Static shell and HUD markup; loads `src/main.ts` as a module. |
 | `vite.config.ts` | Vite config with `base: './'` so assets resolve from a GitHub Pages subpath. |
 | `public/favicon.svg` | Site icon. |
@@ -96,6 +96,22 @@ To enable Pages on a fork, go to **Settings → Pages → Build and deployment �
 - Web Crypto API (`crypto.subtle.digest`) for SHA-256
 - Public Ethereum JSON-RPC (no API key required)
 - GitHub Actions + GitHub Pages for hosting
+
+## Design direction
+
+The interface follows the "unslop" method: the WebGL scene is the one bright element and the HUD is quiet chrome around it.
+
+- **Product.** A live 3D Ethereum block explorer with a browser-run SHA-256 proof-of-work forge, for people who want to see how blocks link and how mining seals one.
+- **Character.** Exact, instrumented, quietly alive.
+- **World.** A graphite-steel ledger instrument: a dark proof-of-work rig where cyan marks the live chain and amber marks the forge.
+- **Moments.** The helix itself — live hexagonal prisms climbing the spine with bloom-lit edges, and an octagonal amber block settling into the inner ring when the CPU seals it.
+- **Signature.** The proof prefix: the leading zeros a sealed digest had to earn are set in amber, and the same `000` is the forge target.
+
+The HUD uses one graphite-neutral ramp, three text roles (primary, secondary, muted), IBM Plex Sans with IBM Plex Mono for figures, and one accent — forge amber — reserved for the Forge action, the forge target and the proof prefix. Live, simulated and error states use toned chain colours plus a text label, never colour alone. Motion is limited to what explains chain state: a block arriving, a pulse travelling the live chain, mining progress and a brief arrival glow.
+
+### Credits
+
+Design pass follows [**unslop**](https://github.com/heydamir/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The WebGL adaptation of the method (scene as the one bright element, quiet HUD, state-carrying colour and motion) was written for this project and is not part of the original skill.
 
 ## License
 
