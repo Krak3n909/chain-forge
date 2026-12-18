@@ -7,9 +7,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { BlockKind, SceneBlockItem } from './types';
 
 /**
- * ChainScene owns everything WebGL: the helix of hex-prism blocks, the
- * mempool particle field, the glowing floor, camera drift / OrbitControls,
- * bloom post-processing, hover picking and resize handling.
+ * ChainScene owns everything WebGL: the helix of live hex-prism blocks and
+ * forged octagonal prisms, the mempool particle field, the floor, camera
+ * drift / OrbitControls, bloom post-processing, hover picking and resize
+ * handling. Colour carries state: live is cyan, simulated is a quieter
+ * steel-teal, forged is forge amber. Reduced-motion preferences stop camera
+ * drift, prism spin, particles and chain pulses.
  */
 
 export interface SceneCallbacks {
@@ -25,10 +28,13 @@ interface Palette {
 }
 
 const PALETTES: Record<BlockKind, Palette> = {
-  live: { body: 0x03141d, emissive: 0x1aa6e0, edge: 0xb8f8ff, halo: 0x2fd4ff },
-  simulated: { body: 0x04181c, emissive: 0x14808f, edge: 0x8ae2ea, halo: 0x27a9bd },
-  forged: { body: 0x170b02, emissive: 0xe8790f, edge: 0xffd08a, halo: 0xff9d2e },
+  live: { body: 0x0b2a35, emissive: 0x27b0d2, edge: 0xbdeef7, halo: 0x45c6e2 },
+  simulated: { body: 0x13282d, emissive: 0x21818f, edge: 0x97d3dc, halo: 0x3f98a6 },
+  forged: { body: 0x2c1b08, emissive: 0xe0821a, edge: 0xffd695, halo: 0xf7a033 },
 };
+
+/** Scene background and fog share one graphite tint from the HUD ramp. */
+const SCENE_BG = 0x0b0d10;
 
 const CHAIN_RADIUS = 3.5;
 const CHAIN_TOP_Y = 10.1;
@@ -74,10 +80,10 @@ function makeBackgroundTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const gradient = ctx.createRadialGradient(256, 216, 20, 256, 256, 380);
-    gradient.addColorStop(0, '#0d2138');
-    gradient.addColorStop(0.42, '#071120');
-    gradient.addColorStop(0.78, '#04070d');
-    gradient.addColorStop(1, '#030409');
+    gradient.addColorStop(0, '#1a1f26');
+    gradient.addColorStop(0.42, '#14171c');
+    gradient.addColorStop(0.78, '#0e1013');
+    gradient.addColorStop(1, '#0a0c0f');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 512, 512);
   }
@@ -129,7 +135,8 @@ const PARTICLE_VERTEX = /* glsl */ `
     gl_PointSize = aSize * uPixelRatio * (40.0 / dist);
 
     vFade = smoothstep(1.5, 5.0, dist) * (1.0 - smoothstep(18.0, 42.0, dist));
-    vColor = mix(vec3(0.16, 0.70, 0.95), vec3(0.34, 0.46, 0.95), aSeed);
+    // Pending transactions: chain cyan drifting toward neutral steel, no violet.
+    vColor = mix(vec3(0.34, 0.74, 0.84), vec3(0.62, 0.68, 0.72), aSeed);
   }
 `;
 
@@ -141,7 +148,7 @@ const PARTICLE_FRAGMENT = /* glsl */ `
     float d = length(gl_PointCoord - vec2(0.5));
     float alpha = smoothstep(0.5, 0.05, d);
     alpha *= alpha;
-    gl_FragColor = vec4(vColor, alpha * vFade * 0.42);
+    gl_FragColor = vec4(vColor, alpha * vFade * 0.34);
   }
 `;
 
@@ -154,25 +161,22 @@ const FLOOR_VERTEX = /* glsl */ `
   }
 `;
 
+// A still steel grid under the helix: no breathing glow, no hue wash.
 const FLOOR_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
-  uniform float uTime;
 
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float r = length(p);
-    float fade = smoothstep(1.0, 0.22, r);
+    float fade = smoothstep(1.0, 0.2, r);
 
-    vec2 grid = abs(fract(vUv * 44.0) - 0.5);
-    float line = smoothstep(0.455, 0.5, max(grid.x, grid.y));
+    vec2 grid = abs(fract(vUv * 40.0) - 0.5);
+    float line = smoothstep(0.46, 0.5, max(grid.x, grid.y));
 
-    float breathe = 0.9 + 0.1 * sin(uTime * 0.6);
-    float glow = pow(max(0.0, 1.0 - r), 5.0) * breathe;
+    float glow = pow(max(0.0, 1.0 - r), 5.0);
 
-    vec3 col = vec3(0.14, 0.52, 0.78) * (line * 0.2 + glow * 0.36);
-    col += vec3(0.85, 0.48, 0.16) * pow(max(0.0, 1.0 - r * 2.5), 4.0) * 0.14;
-
-    float alpha = (line * 0.15 + glow * 0.34) * fade;
+    vec3 col = vec3(0.50, 0.60, 0.68) * (line * 0.16 + glow * 0.2);
+    float alpha = (line * 0.13 + glow * 0.22) * fade;
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -191,9 +195,12 @@ export class ChainScene {
   private readonly nodes = new Map<string, BlockNode>();
   private readonly blockGeometry: THREE.CylinderGeometry;
   private readonly edgesGeometry: THREE.EdgesGeometry;
+  private readonly forgedGeometry: THREE.CylinderGeometry;
+  private readonly forgedEdgesGeometry: THREE.EdgesGeometry;
   private readonly haloMaterials: Record<BlockKind, THREE.SpriteMaterial>;
   private readonly particleMaterial: THREE.ShaderMaterial;
-  private readonly floorMaterial: THREE.ShaderMaterial;
+  private readonly motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private reduceMotion = this.motionQuery.matches;
   private readonly chainLine: THREE.Line;
   private readonly forgedLine: THREE.Line;
   private readonly pulsePoints: THREE.Points;
@@ -238,7 +245,7 @@ export class ChainScene {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.setAttribute('aria-label', '3D helix of live and forged blocks');
     this.renderer.domElement.style.cursor = 'grab';
@@ -246,7 +253,7 @@ export class ChainScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = makeBackgroundTexture();
-    this.scene.fog = new THREE.FogExp2(0x05070c, 0.015);
+    this.scene.fog = new THREE.FogExp2(SCENE_BG, 0.014);
 
     this.camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 140);
     this.camera.position.set(11.9, 10.6, 15.9);
@@ -262,22 +269,33 @@ export class ChainScene {
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.rotateSpeed = 0.62;
     this.controls.zoomSpeed = 0.7;
-    this.controls.autoRotate = true;
-    this.controls.autoRotateSpeed = 0.4;
+    this.controls.autoRotate = !this.reduceMotion;
+    this.controls.autoRotateSpeed = 0.24;
     this.controls.update();
 
-    this.forgedLight = new THREE.PointLight(0xff9a2e, 0, 9, 2);
+    this.forgedLight = new THREE.PointLight(0xffa23a, 0, 8, 2);
     this.scene.add(this.forgedLight);
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.92, 0.58, 0.58));
+    // Bloom picks out prism edges and emissive cores; kept low so bodies keep their colour.
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.62, 0.48, 0.62));
     this.composer.addPass(new OutputPass());
 
+    // Live/simulated blocks are hexagonal prisms; forged blocks are octagonal
+    // prisms with a wider base, so kind reads by shape as well as colour.
     this.blockGeometry = new THREE.CylinderGeometry(BLOCK_RADIUS, BLOCK_RADIUS, BLOCK_HEIGHT, 6, 1);
     this.edgesGeometry = new THREE.EdgesGeometry(this.blockGeometry, 10);
+    this.forgedGeometry = new THREE.CylinderGeometry(
+      BLOCK_RADIUS * 1.02,
+      BLOCK_RADIUS * 1.2,
+      BLOCK_HEIGHT * 1.06,
+      8,
+      1,
+    );
+    this.forgedEdgesGeometry = new THREE.EdgesGeometry(this.forgedGeometry, 10);
 
     const glowTexture = makeGlowTexture();
     const haloOptions = {
@@ -287,17 +305,17 @@ export class ChainScene {
       depthWrite: false,
     };
     this.haloMaterials = {
-      live: new THREE.SpriteMaterial({ ...haloOptions, color: PALETTES.live.halo, opacity: 0.55 }),
+      live: new THREE.SpriteMaterial({ ...haloOptions, color: PALETTES.live.halo, opacity: 0.38 }),
       simulated: new THREE.SpriteMaterial({
         ...haloOptions,
         color: PALETTES.simulated.halo,
-        opacity: 0.46,
+        opacity: 0.28,
       }),
       forged: new THREE.SpriteMaterial({ ...haloOptions, color: PALETTES.forged.halo, opacity: 0.34 }),
     };
 
     this.addLights();
-    this.floorMaterial = this.addFloor();
+    this.addFloor();
     this.addStructures();
     this.particleMaterial = this.addParticles();
 
@@ -309,9 +327,9 @@ export class ChainScene {
     this.chainLine = new THREE.Line(
       chainGeometry,
       new THREE.LineBasicMaterial({
-        color: 0x49d9ff,
+        color: 0x4fb6d0,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.26,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -328,9 +346,9 @@ export class ChainScene {
     this.forgedLine = new THREE.Line(
       forgedGeometry,
       new THREE.LineBasicMaterial({
-        color: 0xffa63a,
+        color: 0xf0a43a,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.28,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -347,10 +365,10 @@ export class ChainScene {
     this.pulsePoints = new THREE.Points(
       pulseGeometry,
       new THREE.PointsMaterial({
-        color: 0xd6fbff,
-        size: 0.13,
+        color: 0xcdeef5,
+        size: 0.11,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.85,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         sizeAttenuation: true,
@@ -358,6 +376,7 @@ export class ChainScene {
       }),
     );
     this.pulsePoints.frustumCulled = false;
+    this.pulsePoints.visible = !this.reduceMotion;
     this.scene.add(this.pulsePoints);
 
     const canvas = this.renderer.domElement;
@@ -367,6 +386,7 @@ export class ChainScene {
     canvas.addEventListener('pointerup', this.handlePointerUp);
     this.controls.addEventListener('start', this.handleControlStart);
     this.controls.addEventListener('end', this.handleControlEnd);
+    this.motionQuery.addEventListener('change', this.handleMotionPreference);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -437,26 +457,27 @@ export class ChainScene {
   // ------------------------------------------------------------------
 
   private addLights(): void {
-    this.scene.add(new THREE.HemisphereLight(0x9fd4ff, 0x080b14, 0.62));
+    this.scene.add(new THREE.HemisphereLight(0xd2dbe3, 0x0b0d10, 0.55));
 
-    const key = new THREE.DirectionalLight(0xcfe9ff, 0.95);
+    const key = new THREE.DirectionalLight(0xe9eef3, 0.95);
     key.position.set(7, 14, 9);
     this.scene.add(key);
 
-    const cyanRim = new THREE.PointLight(0x35c9ff, 70, 32, 1.8);
+    const cyanRim = new THREE.PointLight(0x3fb4d4, 46, 30, 1.8);
     cyanRim.position.set(-5.5, 8.5, 4.5);
     this.scene.add(cyanRim);
 
-    const violetBack = new THREE.PointLight(0x6f5cff, 55, 36, 1.8);
-    violetBack.position.set(2, 11, -9);
-    this.scene.add(violetBack);
+    // A cool steel back light for depth; no violet and no hue wash.
+    const steelBack = new THREE.PointLight(0x9db2c2, 26, 34, 1.8);
+    steelBack.position.set(2, 11, -9);
+    this.scene.add(steelBack);
   }
 
   private addFloor(): THREE.ShaderMaterial {
     const material = new THREE.ShaderMaterial({
       vertexShader: FLOOR_VERTEX,
       fragmentShader: FLOOR_FRAGMENT,
-      uniforms: { uTime: { value: 0 } },
+      uniforms: {},
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -473,9 +494,9 @@ export class ChainScene {
   private addStructures(): void {
     // Thin central beam: a visual spine that the two helices wind around.
     const beamMaterial = new THREE.MeshBasicMaterial({
-      color: 0x2c8fd0,
+      color: 0x7d9aad,
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.09,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -485,11 +506,11 @@ export class ChainScene {
     this.scene.add(beam);
 
     const ringSpecs: Array<{ y: number; inner: number; outer: number; color: number; opacity: number }> = [
-      { y: 0.1, inner: 4.5, outer: 4.54, color: 0x38c8ff, opacity: 0.22 },
-      { y: 4.0, inner: 4.05, outer: 4.08, color: 0x38c8ff, opacity: 0.1 },
-      { y: 7.9, inner: 3.5, outer: 3.53, color: 0x38c8ff, opacity: 0.08 },
-      { y: 9.95, inner: 2.75, outer: 2.78, color: 0xffa63a, opacity: 0.16 },
-      { y: 1.2, inner: 2.15, outer: 2.18, color: 0xffa63a, opacity: 0.1 },
+      { y: 0.1, inner: 4.5, outer: 4.54, color: 0x58b9d2, opacity: 0.18 },
+      { y: 4.0, inner: 4.05, outer: 4.08, color: 0x58b9d2, opacity: 0.08 },
+      { y: 7.9, inner: 3.5, outer: 3.53, color: 0x58b9d2, opacity: 0.06 },
+      { y: 9.95, inner: 2.75, outer: 2.78, color: 0xf0a43a, opacity: 0.12 },
+      { y: 1.2, inner: 2.15, outer: 2.18, color: 0xf0a43a, opacity: 0.08 },
     ];
     for (const spec of ringSpecs) {
       const ringMaterial = new THREE.MeshBasicMaterial({
@@ -513,9 +534,9 @@ export class ChainScene {
       new THREE.CircleGeometry(10, 64),
       new THREE.MeshBasicMaterial({
         map: discTexture,
-        color: 0x1a7fb8,
+        color: 0x587287,
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.18,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -587,7 +608,7 @@ export class ChainScene {
 
     const energyScale = 0.92 + item.energy * 0.16;
     node.baseScale = (item.kind === 'forged' ? 1.08 : 1) * energyScale;
-    node.halo.scale.set(1.62 + item.energy * 0.72, 1.62 + item.energy * 0.72, 1);
+    node.halo.scale.set(1.42 + item.energy * 0.5, 1.42 + item.energy * 0.5, 1);
 
     const forged = item.kind === 'forged';
     const angle = forged
@@ -621,22 +642,25 @@ export class ChainScene {
       roughness: forged ? 0.34 : 0.22,
       flatShading: true,
     });
-    const body = new THREE.Mesh(this.blockGeometry, material);
+    const body = new THREE.Mesh(forged ? this.forgedGeometry : this.blockGeometry, material);
     body.userData.blockId = item.id;
     spinner.add(body);
 
     const edgeMaterial = new THREE.LineBasicMaterial({
       color: palette.edge,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.88,
       toneMapped: false,
     });
-    const edges = new THREE.LineSegments(this.edgesGeometry, edgeMaterial);
+    const edges = new THREE.LineSegments(
+      forged ? this.forgedEdgesGeometry : this.edgesGeometry,
+      edgeMaterial,
+    );
     spinner.add(edges);
     group.add(spinner);
 
     const halo = new THREE.Sprite(this.haloMaterials[item.kind]);
-    halo.scale.setScalar(1.62 + item.energy * 0.72);
+    halo.scale.setScalar(1.42 + item.energy * 0.5);
     group.add(halo);
 
     group.scale.setScalar(0.0001);
@@ -653,11 +677,12 @@ export class ChainScene {
       edgeMaterial,
       target: new THREE.Vector3(),
       phase: orderIndex * 0.72 + (forged ? 1.7 : 0),
-      spinSpeed: (forged ? 0.26 : 0.12) + ((orderIndex * 37) % 10) * 0.008,
+      // A slow turn so the prism faces catch light; stopped under reduced motion.
+      spinSpeed: (forged ? 0.14 : 0.07) + ((orderIndex * 37) % 10) * 0.004,
       bornAt: this.elapsed + orderIndex * 0.035,
       dyingSince: 0,
       hover: 0,
-      baseEmissive: forged ? 0.22 : 0.28 + item.energy * 0.22,
+      baseEmissive: forged ? 0.3 : 0.34 + item.energy * 0.24,
       baseScale: (forged ? 1.08 : 1) * (0.92 + item.energy * 0.16),
       removing: false,
     };
@@ -746,10 +771,26 @@ export class ChainScene {
     if (this.autoRotateTimer !== null) {
       window.clearTimeout(this.autoRotateTimer);
     }
+    if (this.reduceMotion) return;
     this.autoRotateTimer = window.setTimeout(() => {
       this.autoRotateTimer = null;
-      this.controls.autoRotate = true;
+      this.controls.autoRotate = !this.reduceMotion;
     }, 3500);
+  };
+
+  private readonly handleMotionPreference = (event: MediaQueryListEvent): void => {
+    this.reduceMotion = event.matches;
+    if (this.reduceMotion) {
+      this.controls.autoRotate = false;
+      this.pulsePoints.visible = false;
+      if (this.autoRotateTimer !== null) {
+        window.clearTimeout(this.autoRotateTimer);
+        this.autoRotateTimer = null;
+      }
+    } else if (this.autoRotateTimer === null) {
+      this.controls.autoRotate = true;
+    }
+    this.lastFrameTime = performance.now();
   };
 
   private raycastBlock(): string | null {
@@ -812,8 +853,9 @@ export class ChainScene {
       const damping = 1 - Math.exp(-dt * 4.6);
       node.group.position.lerp(node.target, damping);
 
+      // Blocks arrive by dropping into place and settling; reduced motion snaps them in.
       const age = time - node.bornAt;
-      const spawn = Math.max(0, Math.min(1, age / 0.55));
+      const spawn = this.reduceMotion ? 1 : Math.max(0, Math.min(1, age / 0.55));
       const ease = 1 - Math.pow(1 - spawn, 3);
 
       const hoverTarget = this.hoveredId === id || this.selectedId === id ? 1 : 0;
@@ -831,39 +873,40 @@ export class ChainScene {
       const scale = Math.max(0.0001, ease * node.baseScale * (1 + node.hover * 0.16) * dying);
       node.group.scale.setScalar(scale);
 
-      node.spinner.rotation.y = node.phase + time * node.spinSpeed;
-      node.spinner.rotation.x = Math.sin(time * 0.45 + node.phase) * 0.12;
-      node.spinner.position.y = Math.sin(time * 0.9 + node.phase) * 0.04;
+      node.spinner.rotation.y = node.phase + (this.reduceMotion ? 0 : time * node.spinSpeed);
 
-      const newest = id === this.latestChainId || id === this.latestForgedId;
-      const pulse = newest ? 0.15 + Math.sin(time * 2.1) * 0.11 : 0;
-      node.material.emissiveIntensity = node.baseEmissive + node.hover * 0.85 + pulse;
-      node.edgeMaterial.opacity = 0.82 + node.hover * 0.18;
+      // The newest block glows briefly as it arrives, then settles. No looping pulse.
+      const newest =
+        !this.reduceMotion && (id === this.latestChainId || id === this.latestForgedId);
+      const arrival = newest ? Math.max(0, 1 - (time - node.bornAt) / 1.6) : 0;
+      const arrivalGlow = arrival * arrival * 0.5;
+      node.material.emissiveIntensity = node.baseEmissive + node.hover * 0.8 + arrivalGlow;
+      node.edgeMaterial.opacity = 0.92 + node.hover * 0.08;
     }
 
     // A warm light rides the newest forged block so amber blocks read clearly.
     const forgedNode = this.latestForgedId ? this.nodes.get(this.latestForgedId) : undefined;
     if (forgedNode) {
       this.forgedLight.position.lerp(forgedNode.group.position, 1 - Math.exp(-dt * 4.6));
-      this.forgedLight.intensity = 14;
+      this.forgedLight.intensity = 10;
     } else {
       this.forgedLight.intensity = 0;
     }
 
     this.updateChainLinks(time);
 
-    this.particleMaterial.uniforms.uTime.value = time;
-    this.floorMaterial.uniforms.uTime.value = time;
+    // Mempool particles rise while the chain is being watched; reduced motion freezes them.
+    this.particleMaterial.uniforms.uTime.value = this.reduceMotion ? 0 : time;
 
     this.composer.render();
   };
 
-  /** Draw luminous threads through the live and forged helices, plus rising pulses. */
+  /** Draw threads through the live and forged helices, plus pulses travelling the live chain. */
   private updateChainLinks(time: number): void {
     const chainCount = this.writeLinePositions(this.chainLine, this.chainPositions, this.chainOrder);
     this.writeLinePositions(this.forgedLine, this.forgedPositions, this.forgedOrder);
 
-    if (chainCount < 2) {
+    if (chainCount < 2 || this.reduceMotion) {
       this.pulsePoints.visible = false;
       return;
     }
