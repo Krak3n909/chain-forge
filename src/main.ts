@@ -156,9 +156,9 @@ function describeChainBlock(block: ChainBlock): BlockDetail {
   const live = block.kind === 'live';
   const gasPct = block.gasLimit > 0 ? (block.gasUsed / block.gasLimit) * 100 : 0;
   return {
-    kicker: live ? 'ETHEREUM MAINNET · LIVE' : 'SYNTHETIC FEED · SIMULATED',
+    kicker: live ? 'Ethereum mainnet · live' : 'Synthetic feed · simulated',
     title: `Block #${block.number.toLocaleString('en-US')}`,
-    accent: 'cyan',
+    accent: live ? 'cyan' : 'simulated',
     rows: [
       { label: 'Observed at', value: new Date(block.timestamp * 1000).toLocaleString() },
       { label: 'Transactions', value: block.txCount.toLocaleString('en-US'), mono: true },
@@ -175,7 +175,7 @@ function describeChainBlock(block: ChainBlock): BlockDetail {
 
 function describeForgedBlock(block: ForgedBlock): BlockDetail {
   return {
-    kicker: 'LOCAL SHA-256 PROOF-OF-WORK',
+    kicker: 'Local SHA-256 proof-of-work',
     title: `Forged block #${block.index}`,
     accent: 'amber',
     rows: [

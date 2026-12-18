@@ -61,6 +61,6 @@ export interface DetailRow {
 export interface BlockDetail {
   kicker: string;
   title: string;
-  accent: 'cyan' | 'amber';
+  accent: 'cyan' | 'simulated' | 'amber';
   rows: DetailRow[];
 }

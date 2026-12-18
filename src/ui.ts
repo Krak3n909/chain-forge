@@ -9,9 +9,10 @@ import type {
 import { EXPECTED_ATTEMPTS } from './forge';
 
 /**
- * Hud wires the DOM overlay: status badge, stats strip, forge console,
- * tooltip and the block detail panel. All dynamic text is written with
- * textContent so chain/RPC data can never inject markup.
+ * Hud wires the DOM overlay: status readout, stats strip, forge console,
+ * tooltip and the block detail panel. All dynamic chain/RPC text is written
+ * with textContent (or createElement + textContent) so chain data can never
+ * inject markup; the only elements built from a row are spans.
  */
 
 export interface HudHandlers {
@@ -37,6 +38,27 @@ function endpointHost(endpoint: string): string {
   } catch {
     return endpoint;
   }
+}
+
+/** Drive a meter with a compositor-only transform instead of animating width. */
+function setMeter(element: HTMLElement, percent: number): void {
+  const clamped = Math.min(100, Math.max(0, percent));
+  element.style.transform = `scaleX(${(clamped / 100).toFixed(3)})`;
+}
+
+/** Split a sealed digest so its leading zero prefix can carry the proof accent. */
+function appendDetailValue(target: HTMLElement, value: string, markProofPrefix: boolean): void {
+  if (markProofPrefix) {
+    const match = /^0+/.exec(value);
+    if (match) {
+      const prefix = document.createElement('span');
+      prefix.className = 'proof-prefix';
+      prefix.textContent = match[0];
+      target.append(prefix, value.slice(match[0].length));
+      return;
+    }
+  }
+  target.textContent = value;
 }
 
 export class Hud {
@@ -123,20 +145,20 @@ export class Hud {
 
   setChain(mode: DataMode, endpoint: string | null, latest: ChainBlock | null): void {
     this.modeBadge.dataset.mode = mode;
-    this.modeLabel.textContent = mode === 'live' ? 'LIVE' : 'SIMULATED';
+    this.modeLabel.textContent = mode === 'live' ? 'Live' : 'Simulated';
 
     if (!latest) {
       this.statBlock.textContent = '—';
       this.statTxs.textContent = '—';
       this.statGas.textContent = '—';
-      this.gasFill.style.width = '0%';
+      setMeter(this.gasFill, 0);
     } else {
       const gasPct =
         latest.gasLimit > 0 ? Math.min(100, (latest.gasUsed / latest.gasLimit) * 100) : 0;
       this.statBlock.textContent = `#${latest.number.toLocaleString('en-US')}`;
       this.statTxs.textContent = latest.txCount.toLocaleString('en-US');
       this.statGas.textContent = `${gasPct.toFixed(1)}%`;
-      this.gasFill.style.width = `${gasPct.toFixed(1)}%`;
+      setMeter(this.gasFill, gasPct);
     }
 
     this.sourceNote.dataset.mode = mode;
@@ -145,7 +167,7 @@ export class Hud {
     } else if (mode === 'live') {
       this.sourceNote.textContent = 'RPC · Ethereum mainnet · slot ≈ 12s';
     } else {
-      this.sourceNote.textContent = 'RPC unreachable — synthetic feed active, retrying quietly';
+      this.sourceNote.textContent = 'RPC unreachable · synthetic feed active, retrying';
     }
   }
 
@@ -166,21 +188,21 @@ export class Hud {
     if (mining) {
       this.forgeStatus.classList.remove('is-error');
       this.forgeStatus.textContent = 'Hashing previous hash + message + nonce…';
-      this.forgeMeterFill.style.width = '0%';
+      setMeter(this.forgeMeterFill, 0);
     }
   }
 
   setForgeProgress(progress: ForgeProgress): void {
     // Probability that a block would already have been found by now (16^3 expected attempts).
     const solved = 1 - Math.exp(-progress.attempts / EXPECTED_ATTEMPTS);
-    this.forgeMeterFill.style.width = `${Math.min(99.5, solved * 100).toFixed(1)}%`;
+    setMeter(this.forgeMeterFill, Math.min(99.5, solved * 100));
     this.setHashRate(progress.hashRate);
     this.forgeStatus.textContent = `Nonce ${progress.nonce.toLocaleString('en-US')} · ${formatRate(progress.hashRate)} h/s · ${(progress.elapsedMs / 1000).toFixed(1)}s elapsed`;
   }
 
   setForgeResult(block: ForgedBlock): void {
     this.setMining(false);
-    this.forgeMeterFill.style.width = '100%';
+    setMeter(this.forgeMeterFill, 100);
     this.setHashRate(block.hashRate);
     this.forgeStatus.classList.remove('is-error');
     this.forgeStatus.textContent = `Block #${block.index} sealed · nonce ${block.nonce.toLocaleString('en-US')} · ${(block.durationMs / 1000).toFixed(2)}s · ${formatRate(block.hashRate)} h/s`;
@@ -233,8 +255,8 @@ export class Hud {
       const term = document.createElement('dt');
       term.textContent = row.label;
       const value = document.createElement('dd');
-      value.textContent = row.value;
       if (row.mono) value.classList.add('is-mono');
+      appendDetailValue(value, row.value, row.label.startsWith('SHA-256 digest'));
       wrapper.append(term, value);
       return wrapper;
     });
