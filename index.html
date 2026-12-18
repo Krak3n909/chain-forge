@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#05060a" />
+    <meta
+      name="description"
+      content="Chain Forge — a live 3D Ethereum visualiser with a real SHA-256 proof-of-work forge running in your browser."
+    />
+    <title>Chain Forge — live blockchain, forged locally</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="scene-root"></div>
+
+      <div id="hud">
+        <header class="hud-header">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true"><span></span></div>
+            <div class="brand-text">
+              <h1>CHAIN<span>FORGE</span></h1>
+              <p>Live Ethereum · local SHA-256 forge</p>
+            </div>
+          </div>
+          <div id="mode-badge" class="badge" data-mode="simulated" role="status" aria-live="polite">
+            <span class="badge-dot"></span>
+            <span id="mode-label">SIMULATED</span>
+          </div>
+        </header>
+
+        <section class="panel stats-panel" aria-label="Chain statistics">
+          <div class="stat">
+            <span class="stat-label">Latest block</span>
+            <span class="stat-value" id="stat-block">—</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Transactions</span>
+            <span class="stat-value" id="stat-txs">—</span>
+          </div>
+          <div class="stat stat-gas">
+            <span class="stat-label">Gas used</span>
+            <span class="stat-value" id="stat-gas">—</span>
+            <span class="meter"><i id="gas-fill"></i></span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Forge target</span>
+            <span class="stat-value accent-amber" id="stat-target">000</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Hashes / sec</span>
+            <span class="stat-value" id="stat-hashrate">—</span>
+          </div>
+        </section>
+
+        <section id="forge-panel" class="panel forge-panel" aria-label="Forge control">
+          <div class="panel-head">
+            <h2>Forge a block</h2>
+            <span class="chip">SHA-256</span>
+          </div>
+          <p class="hint">
+            Previous hash + message + nonce, re-hashed until the digest begins with
+            <code>000</code>. Each sealed block links to the one before it.
+          </p>
+          <label class="field" for="forge-message">
+            <span>Message</span>
+            <input
+              id="forge-message"
+              type="text"
+              maxlength="80"
+              value="forge the chain"
+              spellcheck="false"
+              autocomplete="off"
+            />
+          </label>
+          <button id="forge-button" class="forge-button" type="button">
+            <span class="forge-glyph" aria-hidden="true">◈</span>
+            <span id="forge-label">Forge block</span>
+          </button>
+          <div class="forge-meter" aria-hidden="true"><i id="forge-meter-fill"></i></div>
+          <p id="forge-status" class="forge-status" aria-live="polite">Idle — awaiting your command.</p>
+        </section>
+
+        <section class="panel legend-panel" aria-label="Legend">
+          <h2>Legend</h2>
+          <ul class="legend-list">
+            <li>
+              <span class="swatch swatch-live"></span>
+              <div>
+                <strong>Live blocks</strong>
+                <span>Ethereum mainnet, refreshed each slot</span>
+              </div>
+            </li>
+            <li>
+              <span class="swatch swatch-forged"></span>
+              <div>
+                <strong>Forged blocks</strong>
+                <span>Mined here, proof-of-work by your CPU</span>
+              </div>
+            </li>
+          </ul>
+          <p class="source-note" id="source-note">Connecting to an Ethereum RPC…</p>
+        </section>
+
+        <aside id="detail-panel" class="panel detail-panel" hidden aria-label="Block details">
+          <button id="detail-close" class="detail-close" type="button" aria-label="Close details">✕</button>
+          <p id="detail-kicker" class="detail-kicker"></p>
+          <h2 id="detail-title"></h2>
+          <dl id="detail-rows" class="detail-rows"></dl>
+        </aside>
+
+        <div id="tooltip" class="tooltip" hidden>
+          <span id="tooltip-title"></span>
+          <span id="tooltip-caption"></span>
+        </div>
+
+        <div id="fatal" class="fatal" hidden>
+          <h2>WebGL unavailable</h2>
+          <p>
+            Chain Forge needs WebGL 2. Try a recent Chrome, Edge, Firefox or Safari with hardware
+            acceleration enabled.
+          </p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
